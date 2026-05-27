@@ -3,11 +3,15 @@ import http from "node:http";
 /**
  * The auth webhook.
  *
- * Hasura (in GET mode) forwards the client's request headers to this endpoint.
- * We read the `Authorization` header, which carries a base64-encoded JSON token,
- * and translate it into Hasura session variables. The crux of the POC is
+ * We read the client's `Authorization` header (a base64-encoded JSON token) and
+ * translate it into Hasura session variables. The crux of the POC is
  * `X-Hasura-Allowed-Book-Types`: a *Postgres array literal* that Hasura's `_in`
  * operator uses to filter the `books` table.
+ *
+ * Works in BOTH auth-hook modes:
+ *   - GET  — Hasura forwards client headers as real HTTP headers.
+ *   - POST — Hasura sends `{ headers, request }` as the JSON body; the client
+ *            headers live in `body.headers`, not on the request itself.
  *
  * Zero runtime dependencies on purpose — only Node built-ins.
  */
@@ -65,17 +69,55 @@ export function tokenToSessionVars(authHeader: string | undefined): SessionVaria
   return session;
 }
 
+/** Case-insensitive header lookup over a header bag (real or body-forwarded). */
+function findHeader(headers: Record<string, unknown>, name: string): string | undefined {
+  const target = name.toLowerCase();
+  for (const [key, value] of Object.entries(headers)) {
+    if (key.toLowerCase() !== target) continue;
+    return Array.isArray(value) ? String(value[0]) : value == null ? undefined : String(value);
+  }
+  return undefined;
+}
+
+function readBody(req: http.IncomingMessage): Promise<string> {
+  return new Promise((resolve, reject) => {
+    let data = "";
+    req.on("data", (chunk) => (data += chunk));
+    req.on("end", () => resolve(data));
+    req.on("error", reject);
+  });
+}
+
+/** Resolve the Authorization header from real headers (GET) or the body (POST). */
+async function resolveAuthHeader(req: http.IncomingMessage): Promise<string | undefined> {
+  const fromHeaders = findHeader(req.headers, "authorization");
+  if (fromHeaders) return fromHeaders;
+
+  if (req.method === "POST") {
+    try {
+      const raw = await readBody(req);
+      if (raw) {
+        const body = JSON.parse(raw) as { headers?: Record<string, unknown> };
+        if (body.headers) return findHeader(body.headers, "authorization");
+      }
+    } catch {
+      // fall through to undefined
+    }
+  }
+  return undefined;
+}
+
 export function createHookServer(): http.Server {
   return http.createServer((req, res) => {
-    const rawAuth = req.headers["authorization"];
-    const authHeader = Array.isArray(rawAuth) ? rawAuth[0] : rawAuth;
-    const session = tokenToSessionVars(authHeader);
+    void resolveAuthHeader(req).then((authHeader) => {
+      const session = tokenToSessionVars(authHeader);
 
-    const preview = authHeader ? `${authHeader.slice(0, 24)}…` : "(none)";
-    console.log(`[hook] ${req.method} ${req.url} auth=${preview} -> ${JSON.stringify(session)}`);
+      const preview = authHeader ? `${authHeader.slice(0, 24)}…` : "(none)";
+      console.log(`[hook] ${req.method} ${req.url} auth=${preview} -> ${JSON.stringify(session)}`);
 
-    res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(JSON.stringify(session));
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(session));
+    });
   });
 }
 

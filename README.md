@@ -5,7 +5,7 @@
 ## How it works
 
 1. Client sends `Authorization: Bearer <base64(JSON)>`. The JSON is `{ role, userId, allowedBookTypes }`.
-2. Hasura (GET webhook mode) forwards the header to the hook (`src/hook.ts`).
+2. Hasura forwards the request to the hook (`src/hook.ts`), which handles both webhook modes.
 3. The hook decodes the token and returns session variables, notably
    `X-Hasura-Allowed-Book-Types` as a **Postgres array literal** (`{"fiction","history"}`) — Hasura casts the session var straight to `text[]`, so `_in` needs Postgres syntax, not JSON.
 4. The `books` select permission filters with `{ "type": { "_in": "X-Hasura-Allowed-Book-Types" } }`.
@@ -20,6 +20,15 @@ Spins up Postgres + Hasura, points Hasura at the in-process hook, runs the same 
 npm install
 npm run harness
 ```
+
+### GET vs POST webhook mode
+
+Set `HASURA_GRAPHQL_AUTH_HOOK_MODE` on Hasura (default `GET`):
+
+- **GET** — Hasura forwards client headers as real HTTP headers.
+- **POST** — Hasura sends `{ headers, request }` as the JSON body; the client headers live in `body.headers`, not on the request.
+
+The hook reads the `Authorization` header from either place, so both modes work. Try it: `AUTH_HOOK_MODE=POST npm run harness`. For compose, change `HASURA_GRAPHQL_AUTH_HOOK_MODE` in `docker-compose.yml`.
 
 ## Run it (docker-compose, for the console)
 

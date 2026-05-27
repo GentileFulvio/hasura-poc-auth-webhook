@@ -19,6 +19,8 @@ const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "..");
 
 const ADMIN_SECRET = "myadminsecret";
+// Try `AUTH_HOOK_MODE=POST npm run harness` — the hook handles both modes.
+const AUTH_HOOK_MODE = process.env.AUTH_HOOK_MODE === "POST" ? "POST" : "GET";
 const PG = { user: "postgres", password: "postgres", db: "app" };
 const HASURA_IMAGE = "hasura/graphql-engine:v2.44.0";
 const POSTGRES_IMAGE = "postgres:16-alpine";
@@ -41,7 +43,7 @@ interface Book {
 async function main(): Promise<void> {
   // 1) Auth hook on a random host port.
   const hook = await startHookServer(0);
-  console.log(`[harness] auth hook listening on host port ${hook.port}`);
+  console.log(`[harness] auth hook listening on host port ${hook.port} (mode: ${AUTH_HOOK_MODE})`);
 
   // 2) Private network + Postgres, seeded from sql/init.sql.
   const network = await new Network().start();
@@ -68,7 +70,7 @@ async function main(): Promise<void> {
       HASURA_GRAPHQL_METADATA_DATABASE_URL: databaseUrl,
       HASURA_GRAPHQL_ADMIN_SECRET: ADMIN_SECRET,
       HASURA_GRAPHQL_AUTH_HOOK: `http://host.docker.internal:${hook.port}/`,
-      HASURA_GRAPHQL_AUTH_HOOK_MODE: "GET",
+      HASURA_GRAPHQL_AUTH_HOOK_MODE: AUTH_HOOK_MODE,
       HASURA_GRAPHQL_ENABLE_CONSOLE: "true",
     })
     .withNetwork(network)
