@@ -1,0 +1,38 @@
+{
+  "type": "replace_metadata",
+  "args": {
+    "version": 3,
+    "sources": [
+      {
+        "name": "default",
+        "kind": "postgres",
+        "configuration": {
+          "connection_info": {
+            "database_url": { "from_env": "HASURA_GRAPHQL_DATABASE_URL" }
+          }
+        },
+        "tables": [
+          {
+            "table": { "schema": "public", "name": "books" },
+            "select_permissions": [
+              {
+                "role": "user",
+                "permission": {
+                  "columns": ["id", "title", "type"],
+                  "filter": { "type": { "_in": "X-Hasura-Allowed-Book-Types" } }
+                }
+              },
+              {
+                "role": "public",
+                "permission": {
+                  "columns": ["id", "title", "type"],
+                  "filter": { "type": { "_in": "X-Hasura-Allowed-Book-Types" } }
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

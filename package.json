@@ -1,15 +1,23 @@
 {
   "name": "hasura-auth-hook",
   "version": "1.0.0",
-  "description": "",
+  "description": "Minimal POC: a Hasura v2 auth webhook that filters rows by an array of allowed values.",
   "license": "ISC",
   "author": "",
-  "type": "commonjs",
-  "main": "index.js",
+  "type": "module",
+  "main": "src/index.ts",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "hook": "node src/index.ts",
+    "harness": "tsx src/run.ts",
+    "apply:metadata": "tsx src/apply-metadata.ts",
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "typescript": "^6.0.3"
+  },
+  "devDependencies": {
+    "@types/node": "^25.9.1",
+    "testcontainers": "^12.0.0",
+    "tsx": "^4.22.3"
   }
 }
