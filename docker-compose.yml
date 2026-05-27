@@ -11,6 +11,11 @@ services:
       POSTGRES_DB: app
     volumes:
       - ./sql/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d app"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
 
   hook:
     build: .
@@ -20,8 +25,10 @@ services:
   graphql-engine:
     image: hasura/graphql-engine:v2.44.0
     depends_on:
-      - postgres
-      - hook
+      postgres:
+        condition: service_healthy
+      hook:
+        condition: service_started
     ports:
       - "8085:8080"
     environment:
