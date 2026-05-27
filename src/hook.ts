@@ -6,7 +6,7 @@ import http from "node:http";
  * Hasura (in GET mode) forwards the client's request headers to this endpoint.
  * We read the `Authorization` header, which carries a base64-encoded JSON token,
  * and translate it into Hasura session variables. The crux of the POC is
- * `X-Hasura-Allowed-Book-Types`: a *stringified JSON array* that Hasura's `_in`
+ * `X-Hasura-Allowed-Book-Types`: a *Postgres array literal* that Hasura's `_in`
  * operator uses to filter the `books` table.
  *
  * Zero runtime dependencies on purpose — only Node built-ins.
@@ -24,16 +24,25 @@ export type SessionVariables = Record<string, string> & {
   "X-Hasura-Role": string;
 };
 
+/**
+ * Render a string array as a Postgres array literal: `{"fiction","history"}`.
+ * Hasura casts the session variable straight to `text[]`, so it must be in
+ * Postgres syntax — NOT a JSON array. `JSON.stringify` per element gives valid
+ * double-quoted, backslash-escaped elements. Empty -> `{}` -> zero rows.
+ */
+const toPgArrayLiteral = (values: string[]): string =>
+  `{${values.map((v) => JSON.stringify(v)).join(",")}}`;
+
 /** Fallback for missing/invalid tokens: a public role that can see nothing. */
 const publicSession = (): SessionVariables => ({
   "X-Hasura-Role": "public",
-  // Empty allow-list -> `_in []` -> zero rows. "Deny by default".
-  "X-Hasura-Allowed-Book-Types": "[]",
+  // Empty allow-list -> `_in {}` -> zero rows. "Deny by default".
+  "X-Hasura-Allowed-Book-Types": toPgArrayLiteral([]),
 });
 
 /**
  * Decode an `Authorization: Bearer <base64(JSON)>` header into session variables.
- * The allow-list is emitted as a stringified JSON array because that is the
+ * The allow-list is emitted as a Postgres array literal because that is the
  * exact format Hasura expects from a session variable used with `_in`.
  */
 export function tokenToSessionVars(authHeader: string | undefined): SessionVariables {
@@ -50,7 +59,7 @@ export function tokenToSessionVars(authHeader: string | undefined): SessionVaria
   const allowed = Array.isArray(token.allowedBookTypes) ? token.allowedBookTypes : [];
   const session: SessionVariables = {
     "X-Hasura-Role": token.role ?? "user",
-    "X-Hasura-Allowed-Book-Types": JSON.stringify(allowed),
+    "X-Hasura-Allowed-Book-Types": toPgArrayLiteral(allowed),
   };
   if (token.userId) session["X-Hasura-User-Id"] = token.userId;
   return session;

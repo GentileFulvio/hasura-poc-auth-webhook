@@ -7,7 +7,7 @@
 1. Client sends `Authorization: Bearer <base64(JSON)>`. The JSON is `{ role, userId, allowedBookTypes }`.
 2. Hasura (GET webhook mode) forwards the header to the hook (`src/hook.ts`).
 3. The hook decodes the token and returns session variables, notably
-   `X-Hasura-Allowed-Book-Types` as a **stringified JSON array** (`["fiction","history"]`) — the format `_in` requires.
+   `X-Hasura-Allowed-Book-Types` as a **Postgres array literal** (`{"fiction","history"}`) — Hasura casts the session var straight to `text[]`, so `_in` needs Postgres syntax, not JSON.
 4. The `books` select permission filters with `{ "type": { "_in": "X-Hasura-Allowed-Book-Types" } }`.
 
 > The token is plain base64 JSON (no signature) so you can craft tokens by hand and play. Not for production.
