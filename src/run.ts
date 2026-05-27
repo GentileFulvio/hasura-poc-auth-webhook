@@ -29,6 +29,7 @@ interface TokenInput {
   role?: string;
   userId?: string;
   allowedBookTypes?: string[];
+  allowedLocations?: string[];
 }
 
 const encodeToken = (payload: TokenInput): string =>
@@ -38,7 +39,11 @@ interface Book {
   id: number;
   title: string;
   type: string;
+  selling_locations: string[];
 }
+
+const ALL_TYPES = ["fiction", "history", "science"];
+const ALL_LOCATIONS = ["US", "EU", "ASIA"];
 
 async function main(): Promise<void> {
   // 1) Auth hook on a random host port.
@@ -93,8 +98,12 @@ async function main(): Promise<void> {
   }
   console.log("[harness] metadata applied");
 
-  // 5) Same query, different tokens -> different rows.
-  const query = "query { books(order_by: { id: asc }) { id title type } }";
+  // 5) Same query, different tokens -> different rows. The permission ANDs two
+  //    filters: `type _in allowedBookTypes` and `selling_locations` overlaps
+  //    `allowedLocations` (via _has_keys_any). A book is visible only if its
+  //    type is allowed AND it sells in at least one allowed location.
+  const query =
+    "query { books(order_by: { id: asc }) { id title type selling_locations } }";
 
   const queryBooks = async (token: string | null): Promise<Book[]> => {
     const headers: Record<string, string> = { "Content-Type": "application/json" };
@@ -111,38 +120,47 @@ async function main(): Promise<void> {
   };
 
   const show = (label: string, books: Book[]): void => {
-    const types = [...new Set(books.map((b) => b.type))].sort();
     console.log(`\n=== ${label} ===`);
-    console.log(`  rows: ${books.length}  types: [${types.join(", ")}]`);
-    for (const b of books) console.log(`   - #${b.id} ${b.title} (${b.type})`);
+    console.log(`  rows: ${books.length}`);
+    for (const b of books) {
+      console.log(`   - ${b.title} (${b.type}) sells in ${JSON.stringify(b.selling_locations)}`);
+    }
   };
+  const titles = (books: Book[]): string => books.map((b) => b.title).sort().join(", ");
 
+  // --- Scalar `_in` filter: vary types, allow all locations. ---
   const fiction = await queryBooks(
-    encodeToken({ role: "user", userId: "1", allowedBookTypes: ["fiction"] }),
+    encodeToken({ role: "user", userId: "1", allowedBookTypes: ["fiction"], allowedLocations: ALL_LOCATIONS }),
   );
-  show("token: fiction only", fiction);
+  show("type _in [fiction] (all locations)", fiction); // Dune, Neuromancer
 
-  const fictionHistory = await queryBooks(
-    encodeToken({ role: "user", userId: "1", allowedBookTypes: ["fiction", "history"] }),
+  // --- Array-overlap filter: vary locations, allow all types. ---
+  const asia = await queryBooks(
+    encodeToken({ role: "user", userId: "1", allowedBookTypes: ALL_TYPES, allowedLocations: ["ASIA"] }),
   );
-  show("token: fiction + history", fictionHistory);
+  show("locations overlap [ASIA] (all types)", asia); // Sapiens, Guns…, Selfish Gene
 
-  const everything = await queryBooks(
-    encodeToken({ role: "user", userId: "1", allowedBookTypes: ["fiction", "history", "science"] }),
+  // --- Both filters together (AND). ---
+  const fictionEu = await queryBooks(
+    encodeToken({ role: "user", userId: "1", allowedBookTypes: ["fiction"], allowedLocations: ["EU"] }),
   );
-  show("token: all types", everything);
+  show("type [fiction] AND location [EU]", fictionEu); // Dune only (Neuromancer = US only)
+
+  const scienceEu = await queryBooks(
+    encodeToken({ role: "user", userId: "1", allowedBookTypes: ["science"], allowedLocations: ["EU"] }),
+  );
+  show("type [science] AND location [EU]", scienceEu); // A Brief History…, Selfish Gene
 
   const anonymous = await queryBooks(null);
-  show("no token (public, empty allow-list)", anonymous);
+  show("no token (public, empty allow-lists)", anonymous); // none
 
-  // 6) Discriminating check: the fiction token must return ONLY fiction rows,
-  //    and the no-token case must return zero. This catches the silent failure
-  //    where a mis-parsed session var filters everything to empty.
-  const fictionTypes = new Set(fiction.map((b) => b.type));
+  // 6) Discriminating checks across BOTH filters. The empty-set cases catch the
+  //    silent failure where a mis-parsed session var filters everything away.
   const pass =
-    fiction.length > 0 &&
-    fictionTypes.size === 1 &&
-    fictionTypes.has("fiction") &&
+    titles(fiction) === "Dune, Neuromancer" &&
+    titles(asia) === "Guns, Germs, and Steel, Sapiens, The Selfish Gene" &&
+    titles(fictionEu) === "Dune" &&
+    titles(scienceEu) === "A Brief History of Time, The Selfish Gene" &&
     anonymous.length === 0;
   console.log(`\n[harness] filter assertion: ${pass ? "PASS ✅" : "FAIL ❌"}`);
 

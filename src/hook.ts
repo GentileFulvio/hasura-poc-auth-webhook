@@ -20,7 +20,8 @@ import http from "node:http";
 export interface AuthToken {
   role?: string;
   userId?: string;
-  allowedBookTypes?: string[];
+  allowedBookTypes?: string[]; // scalar filter (type _in ...)
+  allowedLocations?: string[]; // array-overlap filter (selling_locations _has_keys_any ...)
 }
 
 /** Hasura session variables. Every value must be a string. */
@@ -40,8 +41,9 @@ const toPgArrayLiteral = (values: string[]): string =>
 /** Fallback for missing/invalid tokens: a public role that can see nothing. */
 const publicSession = (): SessionVariables => ({
   "X-Hasura-Role": "public",
-  // Empty allow-list -> `_in {}` -> zero rows. "Deny by default".
+  // Empty allow-lists -> `_in {}` / `_has_keys_any {}` -> zero rows. "Deny by default".
   "X-Hasura-Allowed-Book-Types": toPgArrayLiteral([]),
+  "X-Hasura-Allowed-Locations": toPgArrayLiteral([]),
 });
 
 /**
@@ -60,10 +62,12 @@ export function tokenToSessionVars(authHeader: string | undefined): SessionVaria
     return publicSession();
   }
 
-  const allowed = Array.isArray(token.allowedBookTypes) ? token.allowedBookTypes : [];
+  const allowedTypes = Array.isArray(token.allowedBookTypes) ? token.allowedBookTypes : [];
+  const allowedLocations = Array.isArray(token.allowedLocations) ? token.allowedLocations : [];
   const session: SessionVariables = {
     "X-Hasura-Role": token.role ?? "user",
-    "X-Hasura-Allowed-Book-Types": toPgArrayLiteral(allowed),
+    "X-Hasura-Allowed-Book-Types": toPgArrayLiteral(allowedTypes),
+    "X-Hasura-Allowed-Locations": toPgArrayLiteral(allowedLocations),
   };
   if (token.userId) session["X-Hasura-User-Id"] = token.userId;
   return session;

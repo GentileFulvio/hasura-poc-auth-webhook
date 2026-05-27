@@ -18,15 +18,25 @@
               {
                 "role": "user",
                 "permission": {
-                  "columns": ["id", "title", "type"],
-                  "filter": { "type": { "_in": "X-Hasura-Allowed-Book-Types" } }
+                  "columns": ["id", "title", "type", "selling_locations"],
+                  "filter": {
+                    "_and": [
+                      { "type": { "_in": "X-Hasura-Allowed-Book-Types" } },
+                      { "selling_locations": { "_has_keys_any": "X-Hasura-Allowed-Locations" } }
+                    ]
+                  }
                 }
               },
               {
                 "role": "public",
                 "permission": {
-                  "columns": ["id", "title", "type"],
-                  "filter": { "type": { "_in": "X-Hasura-Allowed-Book-Types" } }
+                  "columns": ["id", "title", "type", "selling_locations"],
+                  "filter": {
+                    "_and": [
+                      { "type": { "_in": "X-Hasura-Allowed-Book-Types" } },
+                      { "selling_locations": { "_has_keys_any": "X-Hasura-Allowed-Locations" } }
+                    ]
+                  }
                 }
               }
             ]
