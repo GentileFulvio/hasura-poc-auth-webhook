@@ -26,14 +26,14 @@ npm run harness
 ```bash
 docker compose up -d --build
 npm run apply:metadata          # tracks the table + permissions
-# open http://localhost:8080/console  (admin secret: myadminsecret)
+# open http://localhost:8085/console  (admin secret: myadminsecret)
 ```
 
 Query without the admin secret so the webhook fires. Example with curl:
 
 ```bash
 TOKEN=$(printf '{"role":"user","userId":"1","allowedBookTypes":["fiction"]}' | base64)
-curl -s http://localhost:8080/v1/graphql \
+curl -s http://localhost:8085/v1/graphql \
   -H "Authorization: Bearer $TOKEN" \
   -d '{"query":"{ books { id title type } }"}'
 ```
