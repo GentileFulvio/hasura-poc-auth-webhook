@@ -28,8 +28,10 @@ const POSTGRES_IMAGE = "postgres:16-alpine";
 interface TokenInput {
   role?: string;
   userId?: string;
+  tenantId?: string;
   allowedBookTypes?: string[];
   allowedLocations?: string[];
+  allowedBillingEntityIds?: string[];
 }
 
 const encodeToken = (payload: TokenInput): string =>
@@ -37,8 +39,10 @@ const encodeToken = (payload: TokenInput): string =>
 
 interface Book {
   id: number;
+  tenant_id: string;
   title: string;
   type: string;
+  billing_entity_id: string;
   selling_locations: string[];
 }
 
@@ -103,7 +107,7 @@ async function main(): Promise<void> {
   //    `allowedLocations` (via _has_keys_any). A book is visible only if its
   //    type is allowed AND it sells in at least one allowed location.
   const query =
-    "query { books(order_by: { id: asc }) { id title type selling_locations } }";
+    "query { books(order_by: { id: asc }) { id tenant_id title type billing_entity_id selling_locations } }";
 
   const queryBooks = async (token: string | null): Promise<Book[]> => {
     const headers: Record<string, string> = { "Content-Type": "application/json" };
@@ -123,44 +127,75 @@ async function main(): Promise<void> {
     console.log(`\n=== ${label} ===`);
     console.log(`  rows: ${books.length}`);
     for (const b of books) {
-      console.log(`   - ${b.title} (${b.type}) sells in ${JSON.stringify(b.selling_locations)}`);
+      console.log(
+        `   - ${b.title} (${b.type}, ${b.tenant_id}/${b.billing_entity_id}) sells in ${JSON.stringify(b.selling_locations)}`,
+      );
     }
   };
   const titles = (books: Book[]): string => books.map((b) => b.title).sort().join(", ");
 
-  // --- Scalar `_in` filter: vary types, allow all locations. ---
+  // Every scenario runs inside a tenant now (tenant_id _eq is always enforced).
+  // tenant_1: Dune (be_1), Neuromancer (be_2). Full-access defaults keep the
+  //   other filters open so each scenario isolates the one it exercises.
+  const OPEN = { allowedBookTypes: ALL_TYPES, allowedLocations: ALL_LOCATIONS };
+
+  // --- Scalar `_in` filter: vary types (tenant_1). ---
   const fiction = await queryBooks(
-    encodeToken({ role: "user", userId: "1", allowedBookTypes: ["fiction"], allowedLocations: ALL_LOCATIONS }),
+    encodeToken({ role: "user", userId: "1", tenantId: "tenant_1", allowedBookTypes: ["fiction"], allowedLocations: ALL_LOCATIONS }),
   );
-  show("type _in [fiction] (all locations)", fiction); // Dune, Neuromancer
+  show("type _in [fiction] (tenant_1)", fiction); // Dune, Neuromancer
 
-  // --- Array-overlap filter: vary locations, allow all types. ---
+  // --- Array-overlap filter: vary locations (tenant_2). ---
   const asia = await queryBooks(
-    encodeToken({ role: "user", userId: "1", allowedBookTypes: ALL_TYPES, allowedLocations: ["ASIA"] }),
+    encodeToken({ role: "user", userId: "1", tenantId: "tenant_2", allowedBookTypes: ALL_TYPES, allowedLocations: ["ASIA"] }),
   );
-  show("locations overlap [ASIA] (all types)", asia); // Sapiens, Guns…, Selfish Gene
+  show("locations overlap [ASIA] (tenant_2)", asia); // Sapiens, Guns… (both sell in ASIA)
 
-  // --- Both filters together (AND). ---
+  // --- type AND location together (tenant_1 / tenant_3). ---
   const fictionEu = await queryBooks(
-    encodeToken({ role: "user", userId: "1", allowedBookTypes: ["fiction"], allowedLocations: ["EU"] }),
+    encodeToken({ role: "user", userId: "1", tenantId: "tenant_1", allowedBookTypes: ["fiction"], allowedLocations: ["EU"] }),
   );
-  show("type [fiction] AND location [EU]", fictionEu); // Dune only (Neuromancer = US only)
+  show("type [fiction] AND location [EU] (tenant_1)", fictionEu); // Dune only (Neuromancer = US only)
 
   const scienceEu = await queryBooks(
-    encodeToken({ role: "user", userId: "1", allowedBookTypes: ["science"], allowedLocations: ["EU"] }),
+    encodeToken({ role: "user", userId: "1", tenantId: "tenant_3", allowedBookTypes: ["science"], allowedLocations: ["EU"] }),
   );
-  show("type [science] AND location [EU]", scienceEu); // A Brief History…, Selfish Gene
+  show("type [science] AND location [EU] (tenant_3)", scienceEu); // A Brief History…, Selfish Gene
+
+  // --- OPTIONAL billing filter. Empty -> ALL rows in the tenant (not zero). ---
+  const billingAll = await queryBooks(
+    encodeToken({ role: "user", userId: "1", tenantId: "tenant_1", ...OPEN }), // no allowedBillingEntityIds
+  );
+  show("billing UNRESTRICTED (tenant_1) -> all tenant rows", billingAll); // Dune, Neuromancer
+
+  const billingScoped = await queryBooks(
+    encodeToken({ role: "user", userId: "1", tenantId: "tenant_1", ...OPEN, allowedBillingEntityIds: ["be_1"] }),
+  );
+  show("billing RESTRICTED [be_1] (tenant_1) -> strict subset", billingScoped); // Dune only
+
+  // Cross-tenant safety: a tenant_1 user scoped to a tenant_2 billing entity sees
+  // nothing — proves the outer `tenant_id _eq` AND actually contains the `_or`.
+  const crossTenant = await queryBooks(
+    encodeToken({ role: "user", userId: "1", tenantId: "tenant_1", ...OPEN, allowedBillingEntityIds: ["be_3"] }),
+  );
+  show("billing [be_3] but tenant_1 -> cross-tenant blocked", crossTenant); // none
 
   const anonymous = await queryBooks(null);
   show("no token (public, empty allow-lists)", anonymous); // none
 
-  // 6) Discriminating checks across BOTH filters. The empty-set cases catch the
-  //    silent failure where a mis-parsed session var filters everything away.
+  // 6) Discriminating checks. For the OPTIONAL billing filter the failure mode is
+  //    inverted: a broken gate leaks ALL rows to a restricted user. So we assert
+  //    the restricted set is a STRICT subset of the unrestricted set, and that a
+  //    cross-tenant billing id returns zero.
   const pass =
     titles(fiction) === "Dune, Neuromancer" &&
-    titles(asia) === "Guns, Germs, and Steel, Sapiens, The Selfish Gene" &&
+    titles(asia) === "Guns, Germs, and Steel, Sapiens" &&
     titles(fictionEu) === "Dune" &&
     titles(scienceEu) === "A Brief History of Time, The Selfish Gene" &&
+    titles(billingAll) === "Dune, Neuromancer" &&
+    titles(billingScoped) === "Dune" &&
+    billingScoped.length < billingAll.length && // gate actually restricts
+    crossTenant.length === 0 &&
     anonymous.length === 0;
   console.log(`\n[harness] filter assertion: ${pass ? "PASS ✅" : "FAIL ❌"}`);
 

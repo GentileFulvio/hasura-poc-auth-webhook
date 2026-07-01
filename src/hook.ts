@@ -20,8 +20,10 @@ import http from "node:http";
 export interface AuthToken {
   role?: string;
   userId?: string;
+  tenantId?: string; // tenant the user belongs to (tenant_id _eq ...), always enforced
   allowedBookTypes?: string[]; // scalar filter (type _in ...)
   allowedLocations?: string[]; // array-overlap filter (selling_locations _has_keys_any ...)
+  allowedBillingEntityIds?: string[]; // OPTIONAL scalar filter; empty/absent -> see all in tenant
 }
 
 /** Hasura session variables. Every value must be a string. */
@@ -41,9 +43,12 @@ const toPgArrayLiteral = (values: string[]): string =>
 /** Fallback for missing/invalid tokens: a public role that can see nothing. */
 const publicSession = (): SessionVariables => ({
   "X-Hasura-Role": "public",
-  // Empty allow-lists -> `_in {}` / `_has_keys_any {}` -> zero rows. "Deny by default".
+  // Hasura ERRORS on a referenced-but-absent session var, so emit every one the
+  // permission reads. Empty tenant + empty allow-lists -> zero rows ("deny by default").
+  "X-Hasura-Tenant-Id": "", // no row's tenant_id is "" -> tenant_id _eq "" matches nothing
   "X-Hasura-Allowed-Book-Types": toPgArrayLiteral([]),
   "X-Hasura-Allowed-Locations": toPgArrayLiteral([]),
+  "X-Hasura-Allowed-Billing-Entities": toPgArrayLiteral([]),
 });
 
 /**
@@ -64,10 +69,26 @@ export function tokenToSessionVars(authHeader: string | undefined): SessionVaria
 
   const allowedTypes = Array.isArray(token.allowedBookTypes) ? token.allowedBookTypes : [];
   const allowedLocations = Array.isArray(token.allowedLocations) ? token.allowedLocations : [];
+  const tenantId = token.tenantId ?? "";
+
+  // The billing filter is OPTIONAL: an empty/absent list means "see all billing
+  // entities in your tenant", not "see none". We express that with ONE reused
+  // session var and an `_or` in the permission (see hasura/metadata.json):
+  //   restricted  -> emit the real billing ids   -> `billing_entity_id _in {be_1}`
+  //   unrestricted -> emit [tenantId] instead     -> `tenant_id _in {tenant_1}` lights up
+  // This works only because billing-entity ids never equal tenant ids.
+  const allowedBillingEntities = Array.isArray(token.allowedBillingEntityIds)
+    ? token.allowedBillingEntityIds
+    : [];
+  const billingFilterValue =
+    allowedBillingEntities.length > 0 ? allowedBillingEntities : tenantId ? [tenantId] : [];
+
   const session: SessionVariables = {
     "X-Hasura-Role": token.role ?? "user",
+    "X-Hasura-Tenant-Id": tenantId,
     "X-Hasura-Allowed-Book-Types": toPgArrayLiteral(allowedTypes),
     "X-Hasura-Allowed-Locations": toPgArrayLiteral(allowedLocations),
+    "X-Hasura-Allowed-Billing-Entities": toPgArrayLiteral(billingFilterValue),
   };
   if (token.userId) session["X-Hasura-User-Id"] = token.userId;
   return session;

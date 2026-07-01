@@ -18,11 +18,18 @@
               {
                 "role": "user",
                 "permission": {
-                  "columns": ["id", "title", "type", "selling_locations"],
+                  "columns": ["id", "tenant_id", "title", "type", "billing_entity_id", "selling_locations"],
                   "filter": {
                     "_and": [
+                      { "tenant_id": { "_eq": "X-Hasura-Tenant-Id" } },
                       { "type": { "_in": "X-Hasura-Allowed-Book-Types" } },
-                      { "selling_locations": { "_has_keys_any": "X-Hasura-Allowed-Locations" } }
+                      { "selling_locations": { "_has_keys_any": "X-Hasura-Allowed-Locations" } },
+                      {
+                        "_or": [
+                          { "billing_entity_id": { "_in": "X-Hasura-Allowed-Billing-Entities" } },
+                          { "tenant_id": { "_in": "X-Hasura-Allowed-Billing-Entities" } }
+                        ]
+                      }
                     ]
                   }
                 }
@@ -30,11 +37,18 @@
               {
                 "role": "public",
                 "permission": {
-                  "columns": ["id", "title", "type", "selling_locations"],
+                  "columns": ["id", "tenant_id", "title", "type", "billing_entity_id", "selling_locations"],
                   "filter": {
                     "_and": [
+                      { "tenant_id": { "_eq": "X-Hasura-Tenant-Id" } },
                       { "type": { "_in": "X-Hasura-Allowed-Book-Types" } },
-                      { "selling_locations": { "_has_keys_any": "X-Hasura-Allowed-Locations" } }
+                      { "selling_locations": { "_has_keys_any": "X-Hasura-Allowed-Locations" } },
+                      {
+                        "_or": [
+                          { "billing_entity_id": { "_in": "X-Hasura-Allowed-Billing-Entities" } },
+                          { "tenant_id": { "_in": "X-Hasura-Allowed-Billing-Entities" } }
+                        ]
+                      }
                     ]
                   }
                 }
